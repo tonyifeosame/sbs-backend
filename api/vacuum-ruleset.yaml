@@ -1,0 +1,12 @@
+# vacuum ruleset: the recommended OpenAPI rules plus SBS style decisions.
+extends: [[vacuum:oas, recommended]]
+rules:
+  # Same-origin relative server URL (/api/v1) is intentional.
+  oas3-api-servers: off
+  # Health endpoints need no security; auth arrives with Rd 1 (identity).
+  oas3-operation-security-defined: off
+  # SBS JSON members are snake_case (ADR 0003), matching the database.
+  camel-case-properties: off
+  # Shared problem responses are defined ahead of the Rd 1 operations that
+  # reference them (plan Task 0.7).
+  oas3-unused-component: off
