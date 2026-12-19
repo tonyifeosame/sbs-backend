@@ -1,6 +1,9 @@
 #!/bin/sh
-# Runs once, when the local Docker postgres volume is first initialised. This is
-# AP-6 (option A): do not start the postgres service until it is approved.
+# Bootstraps a disposable container cluster. Used in two places:
+#   - locally, once, when the Docker postgres volume is first initialised. This
+#     is AP-6 (option A): do not start the postgres service until approved;
+#   - in CI (backend-ci.yml, job migrations), against the job's own throwaway
+#     postgres service container, with secrets generated for that run.
 #
 # 1. Applies the same reviewed bootstrap as every other environment.
 # 2. Local containers only: sets disposable role secrets from deploy/local/.env
