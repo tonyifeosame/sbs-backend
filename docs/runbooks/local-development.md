@@ -4,7 +4,7 @@
 
 | Tool | Version | Notes |
 |---|---|---|
-| Go | toolchain **go1.26.12** (selected automatically from `go.mod`) | `go 1.26.10` minimum |
+| Go | **go1.26.12** (the `go` directive in `go.mod`; earlier patch releases have standard-library vulnerabilities) | `go 1.26.12` minimum |
 | gcc | any (msys64 ucrt64 on Windows) | only for `go test -race` and for building sqlc (cgo) |
 | Docker Desktop | 29+ | Redis, the optional object store and (after AP-6) PostgreSQL |
 | golangci-lint | v2.7.2 | `go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.7.2`. Build it from source like this (CI's action uses `install-mode: goinstall`): the prebuilt v2.7.2 release is built with go1.25.4 and refuses this go1.26 module |

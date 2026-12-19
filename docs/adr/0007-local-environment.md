@@ -53,7 +53,7 @@ updates:
 | PostgreSQL | `postgres:18.7-alpine` (what `18-alpine` resolved to) |
 | Redis | `redis:8.12.2-alpine` (what `8-alpine` resolved to) |
 | Jaeger | `jaegertracing/jaeger:2.11.0` |
-| Build | `golang:1.26.12-bookworm` (go.mod's toolchain) |
+| Build | `golang:1.26.12-bookworm` (go.mod's `go` directive) |
 | Runtime | `gcr.io/distroless/static-debian12:nonroot` |
 
 The object store has **no default image**. The previous default,

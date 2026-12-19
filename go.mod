@@ -1,8 +1,6 @@
 module github.com/tonyifeosame/sbs-backend
 
-go 1.26.10
-
-toolchain go1.26.12
+go 1.26.12
 
 tool (
 	github.com/daveshanley/vacuum
