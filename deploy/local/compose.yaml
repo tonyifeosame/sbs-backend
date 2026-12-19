@@ -1,21 +1,28 @@
 # Local development dependencies (v3 §16.1). Every port binds to 127.0.0.1
 # only, on ports that avoid the host PostgreSQL (5432) and httpd (8080).
 #
-#   docker compose -f deploy/local/compose.yaml --env-file deploy/local/.env up -d redis minio minio-init
+#   docker compose -f deploy/local/compose.yaml --env-file deploy/local/.env up -d redis
 #
 # The postgres service creates a cluster, roles and the surebetslips database
 # through bootstrap.sql. Starting it is AP-6 (owner + technical approval).
-# The jaeger service is opt-in: --profile tracing.
+# Opt-in profiles: tracing (jaeger) and objectstore (S3-compatible store).
 #
-# Image tags: postgres and redis follow their major version (W3-D8/W3-D9).
-# MinIO publishes only dated RELEASE tags; set SBS_LOCAL_MINIO_IMAGE and
-# SBS_LOCAL_MINIO_MC_IMAGE in deploy/local/.env to pin one. The defaults below
-# were not verified in Phase 0 because the Docker engine did not start.
+# Images are pinned to an exact version and digest, verified against Docker
+# Hub on 2026-12-19 (Dependabot's docker-compose updates propose new ones).
+# postgres:18-alpine and redis:8-alpine resolved to the tags below that day.
+#
+# Object store: the architecture is provider-neutral, and the image previously
+# defaulted here (minio/minio:latest) is no longer on Docker Hub (its
+# repository returned 404 on 2026-12-19). No image was verified, so none is
+# defaulted: set SBS_LOCAL_OBJECTSTORE_IMAGE (an S3-compatible server that
+# accepts the MinIO-style command below) and SBS_LOCAL_OBJECTSTORE_MC_IMAGE in
+# deploy/local/.env, then use --profile objectstore. Until then, the object
+# store adapter's integration tests are skipped.
 name: sbs-local
 
 services:
   postgres:
-    image: postgres:18-alpine
+    image: postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
     environment:
       POSTGRES_USER: sbs_superuser
       POSTGRES_PASSWORD: ${SBS_LOCAL_PG_SUPERUSER_PASSWORD:?set in deploy/local/.env}
@@ -37,7 +44,7 @@ services:
       retries: 20
 
   redis:
-    image: redis:8-alpine
+    image: redis:8.12.2-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
     command: ["redis-server", "--save", "", "--appendonly", "no", "--requirepass", "${SBS_LOCAL_REDIS_PASSWORD:?set in deploy/local/.env}"]
     ports:
       - "127.0.0.1:56379:6379"
@@ -50,11 +57,12 @@ services:
       REDIS_PASSWORD: ${SBS_LOCAL_REDIS_PASSWORD}
 
   minio:
-    image: ${SBS_LOCAL_MINIO_IMAGE:-minio/minio:latest}
+    profiles: ["objectstore"]
+    image: ${SBS_LOCAL_OBJECTSTORE_IMAGE:-set-SBS_LOCAL_OBJECTSTORE_IMAGE-in-deploy-local-env}
     command: ["server", "/data", "--console-address", ":9001"]
     environment:
-      MINIO_ROOT_USER: ${SBS_LOCAL_MINIO_ROOT_USER:?set in deploy/local/.env}
-      MINIO_ROOT_PASSWORD: ${SBS_LOCAL_MINIO_ROOT_PASSWORD:?set in deploy/local/.env}
+      MINIO_ROOT_USER: ${SBS_LOCAL_MINIO_ROOT_USER:-}
+      MINIO_ROOT_PASSWORD: ${SBS_LOCAL_MINIO_ROOT_PASSWORD:-}
     ports:
       - "127.0.0.1:59000:9000"
       - "127.0.0.1:59001:9001"
@@ -67,7 +75,8 @@ services:
       retries: 20
 
   minio-init:
-    image: ${SBS_LOCAL_MINIO_MC_IMAGE:-minio/mc:latest}
+    profiles: ["objectstore"]
+    image: ${SBS_LOCAL_OBJECTSTORE_MC_IMAGE:-set-SBS_LOCAL_OBJECTSTORE_MC_IMAGE-in-deploy-local-env}
     depends_on:
       minio:
         condition: service_healthy
@@ -85,7 +94,7 @@ services:
 
   jaeger:
     profiles: ["tracing"]
-    image: jaegertracing/jaeger:2.11.0
+    image: jaegertracing/jaeger:2.11.0@sha256:b585df1b6299bbbd16bf7c679da30389349736e4b6bc8f4f500142a75bf26ca8
     ports:
       - "127.0.0.1:4317:4317"
       - "127.0.0.1:16686:16686"
