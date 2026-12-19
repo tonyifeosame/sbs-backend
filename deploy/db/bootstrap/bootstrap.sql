@@ -52,8 +52,12 @@ CREATE ROLE sbs_readonly LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION
 ALTER ROLE sbs_app SET statement_timeout = '5s';
 ALTER ROLE sbs_app SET lock_timeout = '2s';
 ALTER ROLE sbs_app SET idle_in_transaction_session_timeout = '30s';
-ALTER ROLE sbs_app SET search_path = '';
+-- search_path: only the extensions schema (created by migration 00001, owned
+-- by sbs_migrator, no CREATE for anyone else). All SBS SQL is
+-- schema-qualified; this exists so citext and btree_gist operators resolve.
+ALTER ROLE sbs_app SET search_path = extensions;
 ALTER ROLE sbs_readonly SET default_transaction_read_only = on;
+ALTER ROLE sbs_readonly SET search_path = extensions;
 
 -- 4. The database. Collation ICU 'und' is the proposed value [OPEN W3-D20].
 CREATE DATABASE surebetslips OWNER sbs_migrator TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER icu ICU_LOCALE 'und';
@@ -68,7 +72,8 @@ ALTER SCHEMA public OWNER TO sbs_migrator;
 CREATE SCHEMA sbs_meta AUTHORIZATION sbs_migrator;
 
 -- 6. Extensions: citext and btree_gist are trusted (PostgreSQL 13+), so
--- sbs_migrator creates them in migration 00001. Module schemas are created by
--- migrations, phase by phase, never here.
+-- sbs_migrator, as database owner, creates them in migration 00001, in schema
+-- extensions. Module schemas are created by migrations, phase by phase, never
+-- here.
 
 \echo 'bootstrap: done. Next: set each sbs_* role secret interactively, then the post-flight snapshot and diff.'
