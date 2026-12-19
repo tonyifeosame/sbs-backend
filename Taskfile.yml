@@ -1,0 +1,122 @@
+# Task runner (go-task, pinned as a Go tool): go tool task <name>
+# `go tool task ci` runs every offline check that CI runs.
+version: "3"
+
+vars:
+  PKG: github.com/tonyifeosame/sbs-backend
+  VERSION:
+    sh: git describe --tags --always --dirty 2>/dev/null || echo dev
+  COMMIT:
+    sh: git rev-parse --short=12 HEAD 2>/dev/null || echo unknown
+  LDFLAGS: -X {{.PKG}}/internal/platform/buildinfo.Version={{.VERSION}} -X {{.PKG}}/internal/platform/buildinfo.Commit={{.COMMIT}}
+
+tasks:
+  default:
+    cmds: [task --list]
+    silent: true
+
+  gen:
+    desc: Regenerate the OpenAPI server and sqlc code
+    cmds:
+      - go tool oapi-codegen -config api/oapi-codegen.yaml api/openapi.yaml
+      - go tool sqlc generate
+
+  gen:check:
+    desc: Fail if generated code is out of date (drift check)
+    cmds:
+      - task: gen
+      - git diff --exit-code -- internal/platform/httpapi/gen internal/platform/db/dbgen
+
+  openapi:lint:
+    desc: Lint the OpenAPI document
+    cmds:
+      - go tool vacuum lint --details --fail-severity warn --ruleset api/vacuum-ruleset.yaml api/openapi.yaml
+
+  fmt:
+    desc: Check formatting (gofmt)
+    cmds:
+      - cmd: test -z "$(gofmt -l cmd internal migrations tools)" || (gofmt -l cmd internal migrations tools; exit 1)
+
+  vet:
+    cmds: [go vet ./...]
+
+  lint:
+    desc: golangci-lint (installed separately, see docs/runbooks/local-development.md)
+    cmds: [golangci-lint run ./...]
+
+  build:
+    desc: Build api, worker and migrate into bin/
+    cmds:
+      - go build -ldflags "{{.LDFLAGS}}" -o bin/ ./cmd/...
+
+  test:
+    desc: Unit tests (no database)
+    cmds: [go test ./...]
+
+  test:integration:
+    desc: Adapter tests against local Redis/MinIO (SBS_TEST_* variables; see the runbook)
+    cmds: [go test -count=1 -run Integration ./...]
+
+  test:race:
+    desc: Unit tests with the race detector (needs cgo)
+    env: { CGO_ENABLED: "1" }
+    cmds: [go test -race ./...]
+
+  guards:
+    desc: Offline safety guards
+    cmds:
+      - go run ./cmd/migrate validate
+      - go run ./tools/phasegate
+      - go run ./tools/sqlguard
+
+  vuln:
+    cmds: [govulncheck ./...]
+
+  ci:
+    desc: Every offline check that CI runs
+    cmds:
+      - task: fmt
+      - task: vet
+      - task: gen:check
+      - task: openapi:lint
+      - task: guards
+      - task: test
+      - task: build
+
+  run:api:
+    desc: Run the API with .env (SBS_ENV=local)
+    env: { SBS_ENV: local }
+    cmds: [go run ./cmd/api]
+
+  run:worker:
+    desc: Run the worker (needs the AP-6 database bootstrap)
+    env: { SBS_ENV: local }
+    cmds: [go run ./cmd/worker]
+
+  migrate:validate:
+    desc: Offline migration checks (no database)
+    cmds: [go run ./cmd/migrate validate]
+
+  migrate:up:
+    desc: Apply goose and River migrations (needs the AP-6 bootstrap)
+    env: { SBS_ENV: local }
+    cmds: [go run ./cmd/migrate up]
+
+  migrate:
+    desc: "Run cmd/migrate, e.g. task migrate -- status (needs the AP-6 bootstrap)"
+    env: { SBS_ENV: local }
+    cmds: ["go run ./cmd/migrate {{.CLI_ARGS}}"]
+
+  dev:up:
+    desc: Start local Redis and MinIO (not PostgreSQL; see AP-6)
+    cmds:
+      - docker compose -f deploy/local/compose.yaml --env-file deploy/local/.env up -d redis minio minio-init
+
+  dev:down:
+    desc: Stop the local containers (volumes are kept)
+    cmds:
+      - docker compose -f deploy/local/compose.yaml --env-file deploy/local/.env down
+
+  docker:build:
+    cmds:
+      - docker build -f deploy/docker/Dockerfile --build-arg VERSION={{.VERSION}} --build-arg COMMIT={{.COMMIT}} -t sbs-backend:{{.VERSION}} .
