@@ -1,0 +1,4 @@
+# Line-ending policy (WS-03 Task 0.1): normalise text to LF in the repository and working tree.
+* text=auto eol=lf
+*.png binary
+*.ps1 eol=crlf
