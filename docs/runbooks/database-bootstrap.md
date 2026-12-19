@@ -45,7 +45,15 @@ Both must print `passes the static review`.
    go tool task migrate -- status
    ```
 5. Start `go tool task run:api` and `run:worker`. `/api/v1/readyz` must report
-   `database: ok`.
+   `database: ok`; the worker's `/readyz` turns 200 once a heartbeat completes.
+6. Optional: run the database integration tests against this disposable
+   cluster ([local-development.md](local-development.md#integration-tests)).
+
+CI does the same on every run, on a throwaway `postgres:18` service container
+(`.github/workflows/backend-ci.yml`, job `migrations`): static review,
+bootstrap through `01-roles.sh` with secrets and a marker generated for that
+run, then `migrate up`, `status`, `down-one`, `up`, the integration tests and
+both readiness endpoints.
 
 ## Option B: host cluster (only if W3-D8 chooses it)
 

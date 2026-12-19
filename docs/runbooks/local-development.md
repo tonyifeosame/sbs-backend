@@ -6,8 +6,8 @@
 |---|---|---|
 | Go | toolchain **go1.26.12** (selected automatically from `go.mod`) | `go 1.26.10` minimum |
 | gcc | any (msys64 ucrt64 on Windows) | only for `go test -race` and for building sqlc (cgo) |
-| Docker Desktop | 29+ | Redis, MinIO and (after AP-6) PostgreSQL |
-| golangci-lint | v2.7.2 | `go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.7.2` (CI uses the GitHub Action) |
+| Docker Desktop | 29+ | Redis, the optional object store and (after AP-6) PostgreSQL |
+| golangci-lint | v2.7.2 | `go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.7.2`. Build it from source like this (CI's action uses `install-mode: goinstall`): the prebuilt v2.7.2 release is built with go1.25.4 and refuses this go1.26 module |
 | govulncheck | v1.11.0 | `go install golang.org/x/vuln/cmd/govulncheck@v1.11.0` |
 
 Everything else is pinned in `go.mod` and runs with `go tool …`:
@@ -25,6 +25,7 @@ go tool task gen             # after editing api/openapi.yaml or queries/*.sql
 go tool task run:api         # http://127.0.0.1:8081/api/v1/healthz
 go tool task lint            # golangci-lint
 go tool task test:race
+go tool task test:integration   # -tags integration; database tests skip without a test database
 ```
 
 Without a database, the API still starts:
@@ -67,15 +68,42 @@ The authoritative defaults are in `internal/platform/config/config.go`.
 
 ```sh
 cp deploy/local/.env.example deploy/local/.env   # set every value
-go tool task dev:up                             # Redis + MinIO (+ bucket); NOT PostgreSQL
+go tool task dev:up                             # Redis only; NOT PostgreSQL
 go tool task dev:down
 ```
 
-Adapter integration tests read these variables:
+The object store is opt-in (`--profile objectstore`) and has no default image:
+set `SBS_LOCAL_OBJECTSTORE_IMAGE` and `SBS_LOCAL_OBJECTSTORE_MC_IMAGE` in
+`deploy/local/.env` to a chosen, digest-pinned S3-compatible image first
+(ADR 0007).
+
+## Integration tests
+
+`go tool task test:integration` runs `go test -tags integration ./...`. Each
+test needs its own variables and skips, saying why, when they are unset.
+
+Adapters:
 - `SBS_TEST_REDIS_URL`;
 - `SBS_TEST_S3_ENDPOINT`, `SBS_TEST_S3_BUCKET`, `SBS_TEST_S3_ACCESS_KEY`, `SBS_TEST_S3_SECRET_KEY`.
 
-Run them with `go tool task test:integration`.
+Database (guard, roles, extensions, readiness probe, River heartbeat and
+graceful stop). They need a **disposable** cluster bootstrapped and migrated as
+in [database-bootstrap.md](database-bootstrap.md) (AP-6 locally; CI uses its
+own throwaway container):
+- `SBS_TEST_DATABASE_URL` (`sbs_app`), `SBS_TEST_DATABASE_MARKER`;
+- optional: `SBS_TEST_MIGRATE_DATABASE_URL`, `SBS_TEST_READONLY_DATABASE_URL`,
+  `SBS_TEST_SUPERUSER_URL` (only for the guard's superuser-rejection test),
+  `SBS_TEST_DATABASE_NAME` (default `surebetslips`);
+- `SBS_TEST_REQUIRE_DB=1` turns every skip into a failure (CI sets it).
+
+The harness (`internal/platform/db/dbtest`) refuses, before running anything:
+- a URL whose single host is not loopback (`?host=` overrides, service files
+  and multi-host URLs are refused too);
+- a database that fails the wrong-database guard for the expected role, which
+  includes the marker check.
+
+The tests change nothing: privilege checks run in transactions that are
+always rolled back, and assert that PostgreSQL refuses the statement.
 
 Tracing: `docker compose -f deploy/local/compose.yaml --profile tracing up -d jaeger`,
 then set `SBS_OTEL_EXPORTER_OTLP_ENDPOINT=127.0.0.1:4317` and

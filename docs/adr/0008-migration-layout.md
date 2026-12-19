@@ -25,6 +25,17 @@ v3 §16.9 proposed phase subdirectories (`migrations/p0/…`). goose reads one d
   migration's transaction.
 - `tools/sqlguard` applies the forbidden-statement rules to every SQL file in the
   repository. Allowlist: the quarantined legacy schema and the reviewed bootstrap.
+- `cmd/migrate down-one` runs only against disposable databases: `SBS_ENV`
+  `local` or `ci`, on a loopback host (checked with `db.SingleHost`), after the
+  guard. Staging and production are always refused. CI proves up, status,
+  down-one and up again on its throwaway cluster (exit criterion X4).
+- Down sections may be partial. 00001's Down drops only the function: the
+  schemas hold River's tables, and DROP SCHEMA is forbidden. Every Up statement
+  is idempotent (`IF NOT EXISTS`, `OR REPLACE`), so up, down-one, up works.
+- 00001 was edited in place during the Phase 0 correction pass (extensions moved
+  to schema `extensions`). That was allowed only because it had never been
+  applied to any database. From the first applied run on, a migration is
+  immutable: changes go in a new file.
 
 ## Consequences
 

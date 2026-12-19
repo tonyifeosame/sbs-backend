@@ -17,7 +17,9 @@ path patterns, and oapi-codegen can target it directly (`std-http-server`).
   1. OpenTelemetry (`otelhttp`);
   2. request id;
   3. panic recovery;
-  4. access log (path only, never the query string);
+  4. access log (path only, never the query string). It logs from a deferred
+     function, so a panicking request is still logged (status 500,
+     `panic=true`); it then re-raises the panic for the recovery middleware;
   5. security headers;
   6. problem+json fallback;
   7. CORS allowlist;
@@ -31,6 +33,16 @@ path patterns, and oapi-codegen can target it directly (`std-http-server`).
   - in-process token bucket by default;
   - with Redis, a shared fixed window, falling back to in-process when Redis fails (v3 A7);
   - health probes are exempt.
+- Readiness (`/readyz`) is public and exempt from rate limiting, so its result
+  is cached: `health.Cache` computes it at most once every 5 seconds
+  (`health.DefaultCacheTTL`) and concurrent requests share one in-flight run.
+  However many requests arrive, the database, Redis and the object store see
+  at most one probe per 5 seconds. Failures are cached too. The response only
+  carries `ok`, `degraded`, `fail` or `not_configured` per dependency; error
+  details go to the log.
+- Readiness semantics (Rd 0): only the database is required. Redis or the
+  object store failing makes their check `degraded`, and `/readyz` stays 200;
+  the rate limiter falls back to its in-process store.
 
 ## Consequences
 

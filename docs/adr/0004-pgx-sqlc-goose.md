@@ -33,12 +33,31 @@ Every binary runs the guard before any other statement. It requires:
 - a role that is not a superuser;
 - the database comment equal to `SBS_DATABASE_MARKER` (`sbs-marker:<uuid>`).
 
-Any failure, including a connection error, stops the binary.
+Any failure, including a connection error, stops the binary. Integration
+tests (`-tags integration`, run by the CI `migrations` job) prove it against a
+real cluster: each role is accepted; a wrong marker, name or role is refused;
+the same credentials on another database are refused; a superuser is refused.
+
+Host-dependent safety checks (`cmd/migrate`'s loopback rule, the test
+harness) use `db.SingleHost`, which refuses `?host=`/`hostaddr`/`service`
+overrides and multi-host URLs: pgx honours those, so the URL's visible host is
+not necessarily the host it connects to.
+
+### Extensions and search_path
+
+`citext` and `btree_gist` live in schema `extensions` (migration 00001), never
+in `public`, which the bootstrap closes to everyone. `sbs_app` and
+`sbs_readonly` have USAGE on it and `search_path = extensions`, so the
+extensions' operators resolve. This deviates from Readiness §8.3
+(`search_path = ''`): with an empty path, `citext = citext` comparisons would
+silently fall back to case-sensitive text equality through citext's implicit
+cast. It is safe because only `sbs_migrator` can create objects in
+`extensions`. All SBS SQL stays schema-qualified.
 
 ### Readiness
 
 The database must answer and be migrated to at least the latest migration
-embedded in the binary.
+embedded in the binary. The API caches the readiness result (ADR 0002).
 
 ## Consequences
 

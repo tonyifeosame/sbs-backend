@@ -17,11 +17,16 @@ with no microservices.
   from Rd 1 as `internal/<module>` (identity, media, social, …) and own one
   PostgreSQL schema each.
 - Boundaries are enforced mechanically:
-  - `.golangci.yml` depguard rules: platform code never imports product modules.
+  - `.golangci.yml` depguard (lax mode): platform code never imports any
+    `internal/<module>`, and no library imports `cmd/`;
+  - `tools/modboundary` (`go tool task guards`): a module imports another
+    module only through its root package (`api.go`), never its sub-packages
+    (repository, handler, generated code), v3 §14.1 rule 3; it also repeats
+    the platform rule, so the guards need no linter;
   - `tools/phasegate`: in Rd 0 no `internal/<module>` directory may exist.
 
 ## Consequences
 
 - One deployable image (`deploy/docker/Dockerfile`) contains all three binaries.
 - Module boundaries must be guarded by lint, not by process isolation. The
-  depguard rules gain one entry per module when modules are added.
+  rules are generic: adding a module needs no new lint entry.

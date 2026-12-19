@@ -15,7 +15,11 @@ not treat them as live code.
 | `prototype-main.go.txt` | `backend/main.go` | Earlier prototype entry point |
 | `schema.legacy-DO-NOT-RUN.sql.txt` | `schema.sql` | Legacy schema. **Destructive.** Superseded by `migrations/` |
 
-`test.go` (an empty placeholder) was deleted. Every original file remains in
+`test.go` was deleted. It was not empty: it was a seven-line `package main`
+program that printed a "Go compiler is working" message. It contained no
+tests, and it declared `func main` in the same root package as `main.go`, so
+the baseline package did not compile with it. Nothing was lost; the original
+commit message (`9fe9d18`) wrongly calls it "empty". Every original file remains in
 git history and at the tag `legacy-baseline-2025` (commit `3c1b912`).
 
 Ideas worth keeping are listed in the architecture specification v3 §20

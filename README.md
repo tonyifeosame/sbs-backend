@@ -21,13 +21,15 @@ product tables**. What exists:
 | Database access | pgx, sqlc, wrong-database guard, readiness; Redis and S3 adapters | 0.10 |
 | Local environment | Docker Compose files and container image | 0.12 |
 | Observability | Logging, tracing and error-reporting foundations | 0.14 |
-| CI | Backend workflow (written; not active until pushed) | 0.15 |
+| CI | Backend workflow (written; not active until pushed): checks and lint, a PostgreSQL 18 `migrations` job (up, status, down-one, up; guard, role and River integration tests; API and worker readiness), Windows build, secret scan, image build | 0.15 |
 
 **Waiting for approval:**
 - **AP-6, database bootstrap.** Until it is approved, nothing has run against
   any PostgreSQL server, so the worker, `migrate up` and a green `/readyz`
   cannot be demonstrated locally.
-- **AP-3, push.** CI runs only after the branch is pushed.
+- **AP-3, push.** CI runs only after the branch is pushed. The `migrations`
+  job uses its own throwaway PostgreSQL container on the CI runner, never a
+  local or project database. Running Actions is AP-8.
 
 ## Quick start (no database needed)
 
@@ -49,12 +51,13 @@ under AP-6. Tools, configuration and Docker are described in
 ```
 api/                     OpenAPI 3.1 source of truth, generator and lint config
 cmd/api, cmd/worker      binaries
-cmd/migrate              validate | guard | status | up | down-one
+cmd/migrate              validate | guard | status | up | down-one (local/ci, loopback only)
 internal/platform/       shared infrastructure (config, httpserver, httpapi, db,
                          jobs, observability, problem, ratelimit, health, ...)
 migrations/              goose SQL migrations (embedded); NNNNN_p<phase>_<name>.sql
 tools/phasegate          fails CI beyond the approved phase
 tools/sqlguard           fails CI on forbidden SQL anywhere in the repository
+tools/modboundary        fails CI on imports across module boundaries
 deploy/db/bootstrap      reviewed database bootstrap (AP-6) and its static checks
 deploy/local             Docker Compose for local dependencies (127.0.0.1 only)
 deploy/docker            container image
@@ -70,6 +73,9 @@ docs/legacy/2025-11      archived prototype, as non-executable text (never run)
 - Every binary checks the database identity (the wrong-database guard) before
   doing anything. Every port binds to `127.0.0.1` by default.
 - Migrations are validated offline (`go tool task guards`). Rd 0 allows no tables.
+- Database integration tests (`-tags integration`) refuse any database that
+  is not on loopback and does not carry the test marker; without one they skip,
+  and CI sets `SBS_TEST_REQUIRE_DB=1` so they fail instead.
 
 ## History
 
