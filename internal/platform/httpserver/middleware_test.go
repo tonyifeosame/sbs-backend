@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -101,6 +102,39 @@ func TestPanicBecomesProblemWithoutStack(t *testing.T) {
 	}
 	if reported == nil {
 		t.Fatal("panic must be reported")
+	}
+}
+
+// TestPanicIsAccessLogged: a panicking request still gets its access-log line
+// (status 500, panic=true), and Recover still writes the problem response.
+func TestPanicIsAccessLogged(t *testing.T) {
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&buf, nil))
+	cfg := testConfig(t, nil)
+	h := NewHandler(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("boom") }),
+		HandlerOptions{Config: cfg, Logger: logger, Service: "t",
+			Reporter: reporterFunc(func(context.Context, error) {})})
+	rec := serve(h, httptest.NewRequest(http.MethodGet, "/boom?token=hidden", nil))
+	assertProblem(t, rec, 500, "urn:sbs:problem:internal")
+
+	var access map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(line), &m); err != nil {
+			t.Fatalf("log line is not JSON: %q", line)
+		}
+		if m["msg"] == "http request" {
+			access = m
+		}
+	}
+	if access == nil {
+		t.Fatalf("no access-log line for the panicking request; log:\n%s", buf.String())
+	}
+	if access["status"] != float64(500) || access["panic"] != true || access["path"] != "/boom" {
+		t.Fatalf("access-log line = %v, want status 500, panic true, path /boom", access)
+	}
+	if strings.Contains(buf.String(), "hidden") {
+		t.Fatal("query string must never be logged")
 	}
 }
 
