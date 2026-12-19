@@ -54,8 +54,8 @@ tasks:
     cmds: [go test ./...]
 
   test:integration:
-    desc: Adapter tests against local Redis/MinIO (SBS_TEST_* variables; see the runbook)
-    cmds: [go test -count=1 -run Integration ./...]
+    desc: Unit and integration tests (-tags integration). Database tests need a disposable bootstrapped database; see the runbook
+    cmds: [go test -tags integration -count=1 ./...]
 
   test:race:
     desc: Unit tests with the race detector (needs cgo)
@@ -68,6 +68,7 @@ tasks:
       - go run ./cmd/migrate validate
       - go run ./tools/phasegate
       - go run ./tools/sqlguard
+      - go run ./tools/modboundary
 
   vuln:
     cmds: [govulncheck ./...]
@@ -108,9 +109,9 @@ tasks:
     cmds: ["go run ./cmd/migrate {{.CLI_ARGS}}"]
 
   dev:up:
-    desc: Start local Redis and MinIO (not PostgreSQL; see AP-6)
+    desc: Start local Redis (not PostgreSQL, see AP-6; the object store is opt-in, see compose.yaml)
     cmds:
-      - docker compose -f deploy/local/compose.yaml --env-file deploy/local/.env up -d redis minio minio-init
+      - docker compose -f deploy/local/compose.yaml --env-file deploy/local/.env up -d redis
 
   dev:down:
     desc: Stop the local containers (volumes are kept)
