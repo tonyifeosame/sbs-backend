@@ -1,0 +1,354 @@
+openapi: 3.1.0
+info:
+  title: SureBetSlips API
+  version: 0.0.0-rd0
+  summary: SureBetSlips HTTP API (Phase 0 foundations).
+  description: |
+    Source of truth for the SureBetSlips HTTP API. Go server interfaces and the
+    TypeScript client are generated from this document; CI fails on drift.
+
+    Phase 0 (Rd 0) exposes only liveness and readiness. Errors use RFC 9457
+    `application/problem+json` with stable `urn:sbs:problem:<slug>` type URIs.
+
+    Style rule from the toolchain spike (ADR 0003): do not use the `const`
+    keyword; use a single-value `enum` so that the Go generator produces a
+    typed value.
+  contact:
+    name: SureBetSlips engineering
+  license:
+    name: Proprietary
+    identifier: LicenseRef-Proprietary
+servers:
+  - url: /api/v1
+    description: Same-origin API base path
+tags:
+  - name: system
+    description: Liveness and readiness of the service.
+paths:
+  /healthz:
+    get:
+      operationId: getHealth
+      tags: [system]
+      summary: Liveness
+      description: Reports that the process is serving requests. Checks no dependencies.
+      responses:
+        "200":
+          description: The process is alive.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+              examples:
+                alive:
+                  value: { status: ok, version: dev, commit: 3c1b912a83b9 }
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /readyz:
+    get:
+      operationId: getReadiness
+      tags: [system]
+      summary: Readiness
+      description: |
+        Reports whether the service can serve traffic. Only the database is
+        required: it must be reachable, pass the wrong-database guard and be
+        migrated to at least the version this binary embeds. Redis and object
+        storage report `degraded` or `not_configured` without failing readiness
+        in Rd 0. The result is computed at most once every 5 seconds and shared
+        by all callers, so it may lag a dependency change by up to 5 seconds.
+      responses:
+        "200":
+          description: Ready to serve traffic.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Readiness"
+              examples:
+                ready:
+                  value:
+                    status: ready
+                    checks: { database: ok, redis: ok, objectstore: not_configured }
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Not ready. The body lists the state of each check.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/NotReadyProblem"
+              examples:
+                noDatabase:
+                  value:
+                    type: urn:sbs:problem:not-ready
+                    title: Service not ready
+                    status: 503
+                    detail: One or more required dependencies are unavailable.
+                    instance: /api/v1/readyz
+                    request_id: 01J0000000000000000000000
+                    checks: { database: not_configured, redis: not_configured, objectstore: not_configured }
+components:
+  schemas:
+    Health:
+      description: Liveness of the process and the build it runs.
+      type: object
+      examples:
+        - { status: ok, version: dev, commit: 3c1b912a83b9 }
+      additionalProperties: false
+      required: [status, version, commit]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+          description: Always `ok` when the process answers.
+          examples: [ok]
+        version:
+          type: string
+          description: Release version of the running binary.
+          examples: [v0.1.0]
+        commit:
+          type: string
+          description: Short source commit of the running binary.
+          examples: [3c1b912a83b9]
+    CheckStatus:
+      type: string
+      enum: [ok, degraded, not_configured, fail]
+      description: |
+        `ok` healthy; `degraded` configured but failing (optional dependency);
+        `not_configured` not set up; `fail` a required dependency is failing.
+      examples: [ok]
+    ReadinessChecks:
+      description: State of each dependency checked by readiness.
+      type: object
+      examples:
+        - { database: ok, redis: degraded, objectstore: not_configured }
+      additionalProperties: false
+      required: [database, redis, objectstore]
+      properties:
+        database:
+          $ref: "#/components/schemas/CheckStatus"
+        redis:
+          $ref: "#/components/schemas/CheckStatus"
+        objectstore:
+          $ref: "#/components/schemas/CheckStatus"
+    Readiness:
+      description: Successful readiness result.
+      type: object
+      examples:
+        - { status: ready, checks: { database: ok, redis: ok, objectstore: not_configured } }
+      additionalProperties: false
+      required: [status, checks]
+      properties:
+        status:
+          type: string
+          enum: [ready]
+          description: Always `ready` in a 200 response.
+          examples: [ready]
+        checks:
+          $ref: "#/components/schemas/ReadinessChecks"
+    Problem:
+      type: object
+      description: |
+        RFC 9457 problem details. JSON members use snake_case throughout the
+        API (ADR 0003), hence `request_id`.
+      additionalProperties: false
+      required: [type, title, status]
+      examples:
+        - type: urn:sbs:problem:rate-limited
+          title: Too many requests
+          status: 429
+          detail: Rate limit exceeded. Retry later.
+          instance: /api/v1/healthz
+          request_id: 6f1c0f5e2b8a4d7e9c3a1b2d
+      properties:
+        type:
+          type: string
+          description: Stable problem type URI (`urn:sbs:problem:<slug>`).
+          examples: [urn:sbs:problem:internal]
+        title:
+          type: string
+          description: Short, user-safe summary.
+          examples: [Internal error]
+        status:
+          type: integer
+          minimum: 100
+          maximum: 599
+          description: HTTP status code.
+          examples: [500]
+        detail:
+          type: string
+          description: User-safe explanation. Never contains internal error text.
+          examples: [An unexpected error occurred.]
+        instance:
+          type: string
+          description: Request path that produced the problem.
+          examples: [/api/v1/readyz]
+        request_id:
+          type: string
+          description: Value of the X-Request-ID response header, to correlate with server logs.
+          examples: [6f1c0f5e2b8a4d7e9c3a1b2d]
+    NotReadyProblem:
+      type: object
+      description: Problem details for a 503 readiness response, with the state of each check.
+      additionalProperties: false
+      required: [type, title, status, checks]
+      examples:
+        - type: urn:sbs:problem:not-ready
+          title: Service not ready
+          status: 503
+          checks: { database: fail, redis: ok, objectstore: not_configured }
+      properties:
+        type:
+          type: string
+          description: Always `urn:sbs:problem:not-ready`.
+          examples: [urn:sbs:problem:not-ready]
+        title:
+          type: string
+          description: Summary of the readiness failure.
+          examples: [Service not ready]
+        status:
+          type: integer
+          minimum: 100
+          maximum: 599
+          description: Always 503.
+          examples: [503]
+        detail:
+          type: string
+          description: Explanation of why the service is not ready.
+          examples: [One or more required dependencies are unavailable.]
+        instance:
+          type: string
+          description: Path of the readiness endpoint.
+          examples: [/api/v1/readyz]
+        request_id:
+          type: string
+          description: X-Request-ID of the readiness request.
+          examples: [6f1c0f5e2b8a4d7e9c3a1b2d]
+        checks:
+          $ref: "#/components/schemas/ReadinessChecks"
+  headers:
+    RetryAfter:
+      description: Seconds until the client may retry.
+      schema:
+        type: integer
+        minimum: 0
+    RateLimitLimit:
+      description: Requests allowed in the current window.
+      schema:
+        type: integer
+        minimum: 0
+    RateLimitRemaining:
+      description: Requests remaining in the current window.
+      schema:
+        type: integer
+        minimum: 0
+    RateLimitReset:
+      description: Seconds until the window resets.
+      schema:
+        type: integer
+        minimum: 0
+  # Shared problem responses (plan Task 0.7). Some are not referenced by an
+  # operation yet; Rd 1 operations use them. Every path can also answer 404,
+  # 405 and 413 problems from the middleware.
+  responses:
+    BadRequest:
+      description: The request is malformed.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          examples:
+            bad_request:
+              value:
+                type: urn:sbs:problem:bad-request
+                title: Bad request
+                status: 400
+                detail: The request could not be understood.
+                instance: /api/v1/example
+                request_id: 6f1c0f5e2b8a4d7e9c3a1b2d
+    NotFound:
+      description: The resource does not exist (or the caller may not know it exists).
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          examples:
+            not_found:
+              value:
+                type: urn:sbs:problem:not-found
+                title: Not found
+                status: 404
+                detail: The requested resource does not exist.
+                instance: /api/v1/example
+                request_id: 6f1c0f5e2b8a4d7e9c3a1b2d
+    PayloadTooLarge:
+      description: The request body exceeds the size limit.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          examples:
+            payload_too_large:
+              value:
+                type: urn:sbs:problem:payload-too-large
+                title: Payload too large
+                status: 413
+                detail: The request body exceeds the size limit.
+                instance: /api/v1/example
+                request_id: 6f1c0f5e2b8a4d7e9c3a1b2d
+    TooManyRequests:
+      description: Rate limit exceeded.
+      headers:
+        Retry-After:
+          $ref: "#/components/headers/RetryAfter"
+        RateLimit-Limit:
+          $ref: "#/components/headers/RateLimitLimit"
+        RateLimit-Remaining:
+          $ref: "#/components/headers/RateLimitRemaining"
+        RateLimit-Reset:
+          $ref: "#/components/headers/RateLimitReset"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          examples:
+            rateLimited:
+              value:
+                type: urn:sbs:problem:rate-limited
+                title: Too many requests
+                status: 429
+                detail: Rate limit exceeded. Retry later.
+                instance: /api/v1/readyz
+                request_id: 6f1c0f5e2b8a4d7e9c3a1b2d
+    InternalError:
+      description: An unexpected error. The body never contains internal error text.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          examples:
+            internal:
+              value:
+                type: urn:sbs:problem:internal
+                title: Internal error
+                status: 500
+                detail: An unexpected error occurred.
+                instance: /api/v1/healthz
+                request_id: 6f1c0f5e2b8a4d7e9c3a1b2d
+    ServiceUnavailable:
+      description: A dependency is unavailable.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          examples:
+            unavailable:
+              value:
+                type: urn:sbs:problem:unavailable
+                title: Service unavailable
+                status: 503
+                detail: The service is temporarily unavailable. Retry later.
+                instance: /api/v1/example
+                request_id: 6f1c0f5e2b8a4d7e9c3a1b2d

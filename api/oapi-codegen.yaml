@@ -1,0 +1,10 @@
+# oapi-codegen v2 configuration (ADR 0003). Regenerate with: go tool task gen
+package: gen
+output: internal/platform/httpapi/gen/openapi.gen.go
+generate:
+  std-http-server: true
+  strict-server: true
+  models: true
+  embedded-spec: true
+output-options:
+  skip-prune: false

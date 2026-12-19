@@ -1,0 +1,19 @@
+# sqlc configuration (v3 §6.4). Regenerate with: go tool task gen
+# sqlc reads the goose migrations (it understands the Up/Down annotations)
+# plus internal/platform/db/schema, which describes tables that tools create
+# (the goose version table) for type-checking only.
+version: "2"
+sql:
+  - engine: postgresql
+    schema:
+      - migrations
+      - internal/platform/db/schema
+    queries: internal/platform/db/queries
+    gen:
+      go:
+        package: dbgen
+        out: internal/platform/db/dbgen
+        sql_package: pgx/v5
+        emit_interface: true
+        emit_json_tags: false
+        emit_empty_slices: true
