@@ -80,7 +80,10 @@ func run(ctx context.Context) error {
 		checks.ObjectStore = store
 	}
 
-	routes := httpapi.Routes(&httpapi.Server{Readiness: checks, Logger: logger}, logger)
+	// /readyz is public and not rate limited, so its probe results are cached
+	// (health.DefaultCacheTTL) and concurrent requests share one run.
+	readiness := health.ReadinessFunc(health.NewCache(health.DefaultCacheTTL, checks.Run).Get)
+	routes := httpapi.Routes(&httpapi.Server{Readiness: readiness, Logger: logger}, logger)
 	handler := httpserver.NewHandler(routes, httpserver.HandlerOptions{
 		Config: cfg, Logger: logger, Reporter: rt.Reporter, Limiter: limiter,
 		RateLimitExempt: httpapi.HealthPaths, Service: service,

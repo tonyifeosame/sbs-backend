@@ -1,6 +1,7 @@
 // Package health aggregates readiness checks. In Rd 0 only the database is
 // required; Redis and object storage report "degraded" when configured but
-// failing, without failing readiness.
+// failing, without failing readiness. Cache bounds how often the probes run
+// (public /readyz is not rate limited).
 package health
 
 import (
