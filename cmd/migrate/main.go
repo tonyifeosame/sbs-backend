@@ -4,7 +4,8 @@
 //	migrate guard                verify the target database identity only
 //	migrate status               show applied and pending migrations
 //	migrate up [-confirm-host H] apply goose migrations, then River's
-//	migrate down-one             roll back one migration (SBS_ENV=local only)
+//	migrate down-one             roll back one migration (SBS_ENV=local or ci,
+//	                             loopback host only: disposable databases)
 //
 // Every command except validate connects with SBS_MIGRATE_DATABASE_URL as
 // sbs_migrator and runs the wrong-database guard first. It never creates
@@ -17,8 +18,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net"
-	"net/url"
 	"os"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -169,34 +168,31 @@ func validate(out io.Writer) error {
 	return nil
 }
 
-// dsnHost returns the host of a postgres URL (key=value DSNs are refused so
-// that the host check cannot be bypassed).
+// dsnHost returns the single host SBS_MIGRATE_DATABASE_URL connects to; see
+// db.SingleHost for what it refuses.
 func dsnHost(dsn string) (string, error) {
-	u, err := url.Parse(dsn)
-	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") || u.Hostname() == "" {
-		return "", errors.New("SBS_MIGRATE_DATABASE_URL must be a postgres:// URL with a host")
+	h, err := db.SingleHost(dsn)
+	if err != nil {
+		return "", fmt.Errorf("SBS_MIGRATE_DATABASE_URL %w", err)
 	}
-	return u.Hostname(), nil
+	return h, nil
 }
 
-func isLoopback(host string) bool {
-	if host == "localhost" {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
-}
-
-// checkSafety enforces Readiness §8.3: down-one is local and loopback only;
-// up against a non-loopback host needs the host typed again.
+// checkSafety enforces Readiness §8.3. down-one runs only against disposable
+// databases: SBS_ENV local (a developer's container) or ci (the CI job's
+// service container), and only on a loopback host. Staging and production are
+// always refused, whatever the host. up against a non-loopback host needs the
+// host typed again. Every command also passes the wrong-database guard
+// (name, role, marker, not superuser) before it touches anything.
 func checkSafety(cmd string, env config.Env, host, confirmHost string) error {
 	switch cmd {
 	case "down-one":
-		if env != config.EnvLocal || !isLoopback(host) {
-			return fmt.Errorf("down-one is allowed only with SBS_ENV=local against a loopback host (got env %q, host %q)", env, host)
+		disposable := env == config.EnvLocal || env == config.EnvCI
+		if !disposable || !db.IsLoopback(host) {
+			return fmt.Errorf("down-one is allowed only with SBS_ENV=local or ci against a loopback host (got env %q, host %q)", env, host)
 		}
 	case "up":
-		if !isLoopback(host) && confirmHost != host {
+		if !db.IsLoopback(host) && confirmHost != host {
 			return fmt.Errorf("refusing to migrate non-loopback host %q without -confirm-host %s", host, host)
 		}
 	}

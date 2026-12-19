@@ -40,7 +40,10 @@ func TestCheckSafety(t *testing.T) {
 		{"up", "db.internal", "other", config.EnvStaging, false},
 		{"up", "db.internal", "db.internal", config.EnvStaging, true},
 		{"down-one", "127.0.0.1", "", config.EnvLocal, true},
-		{"down-one", "127.0.0.1", "", config.EnvCI, false},
+		{"down-one", "127.0.0.1", "", config.EnvCI, true},
+		{"down-one", "::1", "", config.EnvCI, true},
+		{"down-one", "db.internal", "db.internal", config.EnvCI, false},
+		{"down-one", "127.0.0.1", "", config.EnvStaging, false},
 		{"down-one", "db.internal", "db.internal", config.EnvLocal, false},
 		{"down-one", "127.0.0.1", "", config.EnvProduction, false},
 		{"status", "db.internal", "", config.EnvProduction, true},
@@ -57,7 +60,15 @@ func TestDSNHost(t *testing.T) {
 	if h, err := dsnHost("postgres://u:p@127.0.0.1:55432/surebetslips"); err != nil || h != "127.0.0.1" {
 		t.Fatalf("%q %v", h, err)
 	}
-	for _, bad := range []string{"host=db user=x", "mysql://h/db", "postgres:///db"} {
+	for _, bad := range []string{
+		"host=db user=x", "mysql://h/db", "postgres:///db",
+		// The URL says localhost but pgx would connect elsewhere.
+		"postgres://u@localhost/db?host=prod.example.com",
+		"postgres://u@localhost/db?hostaddr=10.0.0.5",
+		"postgres://u@localhost/db?service=prod",
+		"postgres://u@localhost/db?servicefile=/tmp/x",
+		"postgres://u@localhost,prod.example.com/db",
+	} {
 		if _, err := dsnHost(bad); err == nil {
 			t.Errorf("%q must be refused", bad)
 		}
