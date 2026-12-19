@@ -1,0 +1,72 @@
+# Backend CI (plan Task 0.15). Written in Phase 0 but not yet active: pushing
+# it is AP-3 and branch protection is AP-9; neither is approved.
+name: backend-ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GOTOOLCHAIN: local
+      GOFLAGS: -mod=readonly
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Formatting
+        run: test -z "$(gofmt -l cmd internal migrations tools)"
+      - name: go vet
+        run: go vet ./...
+      - name: Generated code is up to date (OpenAPI, sqlc)
+        run: go tool task gen:check
+      - name: OpenAPI lint
+        run: go tool task openapi:lint
+      - name: Safety guards (migrations, phase gate, SQL guard)
+        run: go tool task guards
+      - name: Unit tests (race)
+        run: go test -race -count=1 ./...
+      - name: Build
+        run: go build ./...
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.7.2
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+  secrets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    needs: checks
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build container image (not pushed)
+        run: docker build -f deploy/docker/Dockerfile --build-arg VERSION=ci --build-arg COMMIT=${GITHUB_SHA::12} -t sbs-backend:ci .
