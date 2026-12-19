@@ -23,12 +23,20 @@ const Schema = "river"
 type Options struct {
 	MaxWorkers        int
 	HeartbeatInterval time.Duration
-	Logger            *slog.Logger
-	OnBeat            func(time.Time)
+	// SoftStopTimeout is how long running jobs may take to finish once a stop
+	// begins (signal or Stop). After it, River cancels their contexts (a hard
+	// stop). It must be positive: zero would make cancelling the Start context
+	// an immediate hard stop.
+	SoftStopTimeout time.Duration
+	Logger          *slog.Logger
+	OnBeat          func(time.Time)
 }
 
 // NewWorkerClient returns a River client that works jobs (cmd/worker).
 func NewWorkerClient(pool *pgxpool.Pool, o Options) (*river.Client[pgx.Tx], error) {
+	if o.SoftStopTimeout <= 0 {
+		return nil, fmt.Errorf("create river worker client: SoftStopTimeout must be positive")
+	}
 	workers := river.NewWorkers()
 	river.AddWorker(workers, &HeartbeatWorker{Logger: o.Logger, OnBeat: o.OnBeat})
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
@@ -38,15 +46,48 @@ func NewWorkerClient(pool *pgxpool.Pool, o Options) (*river.Client[pgx.Tx], erro
 		Workers: workers,
 		PeriodicJobs: []*river.PeriodicJob{
 			river.NewPeriodicJob(river.PeriodicInterval(o.HeartbeatInterval),
-				func() (river.JobArgs, *river.InsertOpts) { return HeartbeatArgs{}, nil },
+				func() (river.JobArgs, *river.InsertOpts) {
+					return HeartbeatArgs{}, HeartbeatInsertOpts(o.HeartbeatInterval)
+				},
 				&river.PeriodicJobOpts{RunOnStart: true}),
 		},
-		JobTimeout: time.Minute,
+		JobTimeout:      time.Minute,
+		SoftStopTimeout: o.SoftStopTimeout,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create river worker client: %w", err)
 	}
 	return client, nil
+}
+
+// HeartbeatInsertOpts makes the heartbeat unique per interval (plan Task 0.8),
+// so several workers, or a restart, never queue more than one per period.
+func HeartbeatInsertOpts(interval time.Duration) *river.InsertOpts {
+	return &river.InsertOpts{UniqueOpts: river.UniqueOpts{ByPeriod: interval}}
+}
+
+// JobLister lists jobs; *river.Client implements it.
+type JobLister interface {
+	JobList(ctx context.Context, params *river.JobListParams) (*river.JobListResult, error)
+}
+
+// LastHeartbeat returns when the most recent heartbeat job completed, on any
+// worker process (it reads River's job table, not process memory). It returns
+// the zero time if no completed heartbeat is recorded.
+func LastHeartbeat(ctx context.Context, l JobLister) (time.Time, error) {
+	params := river.NewJobListParams().
+		Kinds(HeartbeatArgs{}.Kind()).
+		States(rivertype.JobStateCompleted).
+		OrderBy(river.JobListOrderByFinalizedAt, river.SortOrderDesc).
+		First(1)
+	res, err := l.JobList(ctx, params)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("list heartbeat jobs: %w", err)
+	}
+	if len(res.Jobs) == 0 || res.Jobs[0].FinalizedAt == nil {
+		return time.Time{}, nil
+	}
+	return *res.Jobs[0].FinalizedAt, nil
 }
 
 // NewInsertClient returns an insert-only River client (cmd/api): it never

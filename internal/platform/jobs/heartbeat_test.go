@@ -37,8 +37,12 @@ func TestWorkerClientConfigIsValid(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	if _, err := NewWorkerClient(pool, Options{MaxWorkers: 2, HeartbeatInterval: time.Minute, Logger: discard}); err != nil {
+	if _, err := NewWorkerClient(pool, Options{MaxWorkers: 2, HeartbeatInterval: time.Minute, SoftStopTimeout: 10 * time.Second, Logger: discard}); err != nil {
 		t.Fatal(err)
+	}
+	// Without a soft-stop timeout, a signal would cancel running jobs at once.
+	if _, err := NewWorkerClient(pool, Options{MaxWorkers: 2, HeartbeatInterval: time.Minute, Logger: discard}); err == nil {
+		t.Fatal("a zero SoftStopTimeout must be rejected")
 	}
 	if _, err := NewInsertClient(nil, discard); err != nil {
 		t.Fatal(err)
@@ -58,5 +62,42 @@ func TestEnqueueTx(t *testing.T) {
 	err := EnqueueTx(context.Background(), fakeInserter{err: errors.New("boom")}, nil, HeartbeatArgs{})
 	if err == nil || err.Error() != "enqueue platform.heartbeat: boom" {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestHeartbeatUniquePerInterval(t *testing.T) {
+	if got := HeartbeatInsertOpts(time.Minute).UniqueOpts.ByPeriod; got != time.Minute {
+		t.Fatalf("heartbeat unique period = %s, want 1m", got)
+	}
+}
+
+type fakeLister struct {
+	res    *river.JobListResult
+	err    error
+	params *river.JobListParams
+}
+
+func (f *fakeLister) JobList(_ context.Context, p *river.JobListParams) (*river.JobListResult, error) {
+	f.params = p
+	return f.res, f.err
+}
+
+func TestLastHeartbeat(t *testing.T) {
+	at := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	l := &fakeLister{res: &river.JobListResult{Jobs: []*rivertype.JobRow{{FinalizedAt: &at}}}}
+	got, err := LastHeartbeat(context.Background(), l)
+	if err != nil || !got.Equal(at) {
+		t.Fatalf("LastHeartbeat = %v, %v; want %v", got, err, at)
+	}
+	if l.params == nil {
+		t.Fatal("JobList was not called")
+	}
+
+	none, err := LastHeartbeat(context.Background(), &fakeLister{res: &river.JobListResult{}})
+	if err != nil || !none.IsZero() {
+		t.Fatalf("no heartbeat: got %v, %v; want zero time", none, err)
+	}
+	if _, err := LastHeartbeat(context.Background(), &fakeLister{err: errors.New("db down")}); err == nil {
+		t.Fatal("a listing error must be returned")
 	}
 }
