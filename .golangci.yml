@@ -33,11 +33,29 @@ linters:
       rules:
         # Module boundaries (v3 §5.2): platform code never imports product
         # modules, and nothing imports generated code except its owners.
+        # Lax mode: everything is allowed unless denied, and where an allow
+        # and a deny both match, the longer (more specific) one wins. So
+        # platform may import internal/platform/..., but no other
+        # internal/<module>, whatever modules are added later.
         platform:
+          list-mode: lax
           files: ["**/internal/platform/**"]
+          allow:
+            - github.com/tonyifeosame/sbs-backend/internal/platform
           deny:
-            - pkg: github.com/tonyifeosame/sbs-backend/internal/identity
-              desc: platform must not depend on product modules
+            - pkg: github.com/tonyifeosame/sbs-backend/internal
+              desc: platform must not depend on product modules (internal/<module>)
+            - pkg: github.com/tonyifeosame/sbs-backend/cmd
+              desc: libraries must not import commands
+        # Product modules may depend on each other only through the other
+        # module's root package (api.go: service interface and DTOs), never its
+        # sub-packages (repository, handler, generated code); v3 §14.1 rule 3.
+        # depguard cannot express "another module" generically, so
+        # tools/modboundary enforces that half (task guards).
+        modules:
+          list-mode: lax
+          files: ["**/internal/**", "!**/internal/platform/**"]
+          deny:
             - pkg: github.com/tonyifeosame/sbs-backend/cmd
               desc: libraries must not import commands
         legacy:
