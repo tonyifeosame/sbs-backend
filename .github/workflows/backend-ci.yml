@@ -215,3 +215,76 @@ jobs:
           persist-credentials: false
       - name: Build container image (not pushed)
         run: docker build -f deploy/docker/Dockerfile --build-arg VERSION=ci --build-arg COMMIT=${GITHUB_SHA::12} -t sbs-backend:ci .
+
+  # Blocker B6: the Redis adapter's integration test (TestProbeIntegration),
+  # which skips when SBS_TEST_REDIS_URL is unset, against a throwaway Redis
+  # that exists only for this job. A services: container cannot take a
+  # command, so Redis is started with docker run to keep the local Compose
+  # configuration: password required, no persistence, bound to loopback. The
+  # image is read from deploy/local/compose.yaml (the one place Dependabot
+  # updates it) and must be pinned by digest. The password is generated per
+  # run and masked. A skipped integration test fails the job.
+  redis-integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GOTOOLCHAIN: local
+      GOFLAGS: -mod=readonly
+      REDIS_CONTAINER: sbs-ci-redis
+      REDIS_HOST_PORT: "6379"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Redis image from deploy/local/compose.yaml (pinned by digest)
+        run: |
+          image="$(awk '/^  redis:$/ { s = 1; next } s && /^  [^ ]/ { s = 0 } s && $1 == "image:" { print $2; exit }' deploy/local/compose.yaml)"
+          if ! printf '%s\n' "$image" | grep -Eq '^redis:[^@[:space:]]+@sha256:[0-9a-f]{64}$'; then
+            echo "::error::the redis image in deploy/local/compose.yaml is missing or not pinned by digest: '${image}'"
+            exit 1
+          fi
+          echo "Redis image: ${image}"
+          echo "REDIS_IMAGE=${image}" >> "$GITHUB_ENV"
+      - name: Generate this run's Redis password
+        run: |
+          secret="$(openssl rand -hex 24)"
+          echo "::add-mask::${secret}"
+          echo "SBS_CI_REDIS_PASSWORD=${secret}" >> "$GITHUB_ENV"
+      - name: Start Redis (password required, no persistence, loopback only)
+        run: |
+          docker run -d --name "$REDIS_CONTAINER" -p "127.0.0.1:${REDIS_HOST_PORT}:6379" "$REDIS_IMAGE" \
+            redis-server --save "" --appendonly no --requirepass "$SBS_CI_REDIS_PASSWORD" > /dev/null
+          for _ in $(seq 1 30); do
+            if REDISCLI_AUTH="$SBS_CI_REDIS_PASSWORD" docker exec -e REDISCLI_AUTH "$REDIS_CONTAINER" redis-cli ping 2> /dev/null | grep -qx PONG; then
+              echo "Redis is ready (authenticated PONG)"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::Redis did not answer an authenticated PING within 30s"
+          docker logs "$REDIS_CONTAINER"
+          exit 1
+      - name: Redis refuses an unauthenticated client (NOAUTH)
+        run: |
+          out="$(docker exec "$REDIS_CONTAINER" redis-cli ping 2>&1 || true)"
+          case "$out" in
+            *NOAUTH*) echo "Unauthenticated PING refused: ${out}" ;;
+            *) echo "::error::Redis accepted an unauthenticated PING: ${out}"; exit 1 ;;
+          esac
+      - name: Redis adapter integration tests (a skip fails the job)
+        run: |
+          set -o pipefail
+          export SBS_TEST_REDIS_URL="redis://:${SBS_CI_REDIS_PASSWORD}@127.0.0.1:${REDIS_HOST_PORT}/0"
+          go test -count=1 -v ./internal/platform/redisx/ 2>&1 | tee "${RUNNER_TEMP}/redis-test.log"
+          if grep -q -- '--- SKIP' "${RUNNER_TEMP}/redis-test.log"; then
+            echo "::error::a Redis test was skipped; the integration test must run in this job"
+            exit 1
+          fi
+          if ! grep -q -- '^--- PASS: TestProbeIntegration ' "${RUNNER_TEMP}/redis-test.log"; then
+            echo "::error::TestProbeIntegration did not report PASS"
+            exit 1
+          fi
