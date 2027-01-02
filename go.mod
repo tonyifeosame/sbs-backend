@@ -96,8 +96,7 @@ require (
 	github.com/coreos/go-semver v0.3.1 // indirect
 	github.com/cubicdaiya/gonp v1.0.4 // indirect
 	github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc // indirect
-	github.com/daveshanley/vacuum v0.43.2 // indirect
-	github.com/dlclark/regexp2 v1.12.0 // indirect
+	github.com/daveshanley/vacuum v0.44.0 // indirect
 	github.com/dlclark/regexp2/v2 v2.14.0 // indirect
 	github.com/dominikbraun/graph v0.23.0 // indirect
 	github.com/dop251/goja v0.0.0-20261021140635-64adc8bb4d51 // indirect
